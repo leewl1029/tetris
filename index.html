@@ -1,0 +1,1254 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0720">
+<title>짬에서 나오는 바이브 테트리스</title>
+<meta name="claude:search" content="80년대 신스웨이브 스타일의 테트리스 게임으로, 휴대폰·태블릿·모니터 어디서나 화면에 맞춰 배치가 바뀝니다. 키보드나 화면의 터치 버튼, 밀기 동작으로 블록을 움직여 줄을 지우고, 60초마다 스테이지가 올라가며 낙하 속도가 빨라집니다. 보라와 핑크 네온, 석양과 그리드 배경, 파티클 연출, 홀드와 고스트 블록, 카운트다운, 위험 경고, 설정, 상위 5개 기록이 있습니다. 레트로 아케이드 블록 퍼즐이라고도 부릅니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Chakra+Petch:wght@400;500;700&family=Do+Hyeon&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: the board is sized in "u" (one cell) from the viewport; HUD pieces are re-parented into
+   side columns (desktop / landscape touch) or a top bar + slim side columns + touch pads (portrait). */
+:root {
+  --bg: #0b0720;
+  --ink: #f6ecff;
+  --muted: #cfc3ef;
+  --pink: #ff2e97;
+  --cyan: #22e4ff;
+  --sun: #ffc23d;
+  --danger: #ff3b3b;
+  --panel: rgba(22, 9, 54, 0.72);
+  --line: rgba(255, 255, 255, 0.16);
+  --display: 'Audiowide', 'Do Hyeon', 'Trebuchet MS', sans-serif;
+  --ko-display: 'Do Hyeon', 'Noto Sans KR', sans-serif;
+  --body: 'Chakra Petch', 'Noto Sans KR', 'Segoe UI', sans-serif;
+  --u: 30px; --side: 190px; --gap: 16px; --btn: 56px; --fs: 14px;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { font-size: var(--fs); height: 100%; }
+body {
+  margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none;
+  background: var(--bg); color: var(--ink); font-family: var(--body);
+  -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+}
+#bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; display: block; }
+.fx { position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background:
+    radial-gradient(ellipse at center, transparent 55%, rgba(5,2,18,.65) 100%),
+    repeating-linear-gradient(0deg, rgba(0,0,0,.16) 0 1px, transparent 1px 3px);
+}
+
+/* ---------- layout ---------- */
+.app {
+  position: relative; z-index: 2;
+  height: 100%; height: 100dvh; width: 100%;
+  display: grid; gap: var(--gap);
+  justify-content: center; align-content: center;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
+.m-desk .app, .m-land .app { grid-template-columns: var(--side) calc(var(--u) * 10 + 4px) var(--side); grid-template-areas: "left board right"; }
+.m-port .app { grid-template-columns: var(--side) calc(var(--u) * 10 + 4px) var(--side); grid-template-areas: "bar bar bar" "left board right" "pads pads pads"; }
+#cBar, #cPads { min-width: 0; overflow: hidden; }
+.m-port .best-stat { display: none; }
+#cLeft { grid-area: left; } #cRight { grid-area: right; } #cBar { grid-area: bar; } #cPads { grid-area: pads; }
+.stage-wrap { grid-area: board; }
+.col { display: flex; flex-direction: column; gap: calc(var(--gap) * .7); min-width: 0; }
+.m-land .col { height: calc(var(--u) * 20); }
+.m-desk .col { height: calc(var(--u) * 20); }
+.m-land #cLeft, .m-land #cRight { align-items: center; }
+.m-land .col > .panel, .m-land .col > .tools { width: min(100%, calc(var(--u) * 5 + 28px)); }
+.m-land .col > .tools { width: min(100%, 200px); }
+.m-land .pad { margin-top: auto; }
+#cBar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+#cPads { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#cBar:empty, #cPads:empty, .col:empty { display: none; }
+
+.brand { margin: 0; line-height: 1.1; }
+.brand span { display: block; font-family: var(--ko-display); font-size: 1.05rem; letter-spacing: .08em; color: var(--cyan); text-shadow: 0 0 10px rgba(34,228,255,.7); }
+.brand b { font-family: var(--display); font-weight: 400; font-size: 1.2rem; letter-spacing: .08em; color: var(--muted); }
+
+.panel {
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: calc(var(--u) * .35 + 4px); padding: .6rem .7rem;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 0 0 1px rgba(255,46,151,.08), 0 10px 30px rgba(0,0,0,.35);
+  min-width: 0;
+}
+.panel h2 { margin: 0 0 .4rem; font-size: .75rem; letter-spacing: .12em; color: var(--cyan); font-weight: 700; text-shadow: 0 0 8px rgba(34,228,255,.55); white-space: nowrap; }
+.panel canvas { display: block; width: 100%; height: auto; }
+.stats { display: flex; flex-direction: column; gap: .55rem; }
+.stat { display: flex; flex-direction: column; min-width: 0; }
+.stat small { font-size: .72rem; letter-spacing: .06em; color: var(--muted); white-space: nowrap; }
+.stat output { display: inline-block; transform-origin: left center; font-family: var(--display); font-size: 1.55rem; line-height: 1.15; font-variant-numeric: tabular-nums; text-shadow: 0 0 14px rgba(255,46,151,.75); white-space: nowrap; }
+.stat.sm output { font-size: 1.12rem; }
+.stat.combo { transition: opacity .2s; opacity: .4; }
+.stat.combo.on { opacity: 1; }
+.stat.combo.on output { color: var(--sun); text-shadow: 0 0 14px rgba(255,194,61,.85); }
+.stat.combo.bump output { animation: bump .35s ease-out; }
+@keyframes bump { 0% { transform: scale(1.45); } 100% { transform: scale(1); } }
+
+.stage-num { font-family: var(--display); font-size: 2.4rem; line-height: 1; color: var(--sun); text-shadow: 0 0 18px rgba(255,194,61,.8), 0 0 40px rgba(255,46,151,.55); font-variant-numeric: tabular-nums; }
+.bar { height: .5rem; border-radius: 6px; background: rgba(255,255,255,.12); overflow: hidden; margin: .55rem 0 .4rem; }
+.bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--pink)); box-shadow: 0 0 12px var(--pink); }
+.bar.warn i { background: var(--sun); box-shadow: 0 0 14px var(--sun); animation: blink .5s steps(2) infinite; }
+.row { display: flex; justify-content: space-between; gap: 6px; font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.row b { color: var(--ink); font-weight: 700; white-space: nowrap; }
+.row b.warn { color: var(--sun); }
+
+.tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tool { display: grid; place-items: center; min-width: 40px; min-height: 40px; height: max(40px, calc(var(--u) * 1.35)); padding: 0; color: var(--ink); background: rgba(22,9,54,.62); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; transition: border-color .15s, box-shadow .15s; touch-action: manipulation; }
+.tool svg { width: 52%; max-width: 26px; height: auto; }
+.tool:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(34,228,255,.4); }
+.tool[aria-pressed="true"] { color: var(--muted); }
+.m-port .tools { grid-template-columns: repeat(4, 40px); }
+
+kbd { font-family: var(--body); font-size: .8rem; font-weight: 700; color: var(--ink); border: 1px solid rgba(255,255,255,.3); border-bottom-width: 2px; border-radius: 6px; padding: 1px 6px; background: rgba(255,255,255,.07); white-space: nowrap; }
+.touch .kh, .touch .only-keys { display: none !important; }
+html:not(.touch) .only-touch { display: none !important; }
+
+/* portrait bar */
+.m-port .stats { flex-direction: row; align-items: flex-end; gap: .9rem; padding: .4rem .75rem; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.m-port .stat output { font-size: 1.3rem; }
+.m-port .stat.sm output { font-size: 1rem; }
+.m-port .panel h2 { font-size: .66rem; letter-spacing: .02em; margin-bottom: .3rem; overflow: hidden; text-overflow: clip; }
+.m-port .panel { padding: .4rem .35rem; }
+.m-port #pStage .row span { white-space: nowrap; overflow: hidden; }
+.m-port .stage-num { font-size: 1.7rem; }
+.m-port .speed-row, .m-port .brand, .narrow .best-stat { display: none; }
+.m-port .row { flex-direction: column; gap: 0; }
+.m-land.short .brand, .m-land.short .best-stat, .m-land.short .speed-row, .m-desk.short .speed-row { display: none; }
+.m-land.short .stats { flex-direction: row; flex-wrap: wrap; gap: .3rem .9rem; }
+.m-land.short .panel { padding: .4rem .55rem; }
+.m-land.short .panel h2 { margin-bottom: .2rem; }
+
+/* board */
+.stage-wrap {
+  position: relative; align-self: center;
+  border-radius: 6px; border: 2px solid rgba(255,46,151,.85);
+  background: rgba(12, 5, 34, .72);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 0 22px rgba(255,46,151,.55), 0 0 70px rgba(138,61,255,.4), inset 0 0 36px rgba(34,228,255,.13);
+  transition: border-color .3s; touch-action: none;
+}
+.stage-wrap.danger { border-color: var(--danger); animation: danger .9s ease-in-out infinite; }
+@keyframes danger {
+  0%, 100% { box-shadow: 0 0 18px rgba(255,59,59,.5), 0 0 50px rgba(255,59,59,.25), inset 0 0 30px rgba(255,59,59,.12); }
+  50% { box-shadow: 0 0 34px rgba(255,59,59,.95), 0 0 90px rgba(255,59,59,.5), inset 0 0 60px rgba(255,59,59,.3); }
+}
+.stage-wrap.stageup { animation: stageup .9s ease-out; }
+@keyframes stageup {
+  0% { box-shadow: 0 0 50px rgba(34,228,255,1), 0 0 140px rgba(34,228,255,.7), inset 0 0 80px rgba(34,228,255,.5); border-color: var(--cyan); }
+  100% { box-shadow: 0 0 22px rgba(255,46,151,.55), 0 0 70px rgba(138,61,255,.4), inset 0 0 36px rgba(34,228,255,.13); }
+}
+#board { display: block; width: calc(var(--u) * 10); height: calc(var(--u) * 20); }
+
+#count { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 3; font-family: var(--display); font-size: calc(var(--u) * 3.6); color: #fff; text-shadow: 0 0 16px var(--pink), 0 0 40px var(--pink), 0 0 80px #8a3dff; opacity: 0; }
+#count.go { animation: count .95s ease-out forwards; }
+@keyframes count { 0% { opacity: 0; transform: scale(1.8); } 18% { opacity: 1; transform: scale(1); } 75% { opacity: 1; } 100% { opacity: 0; transform: scale(.85); } }
+
+#popups { position: absolute; left: 0; right: 0; top: 7%; display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; z-index: 3; text-align: center; }
+.m-desk #popups { left: auto; right: calc(100% + var(--gap)); top: auto; bottom: 8px; width: var(--side); align-items: flex-end; text-align: right; }
+.pop { font-family: var(--display); white-space: nowrap; animation: pop 1.4s cubic-bezier(.2,.9,.3,1) forwards; }
+.pop small { display: block; font-family: var(--body); font-weight: 700; font-size: max(11px, calc(var(--u) * .42)); letter-spacing: .04em; margin-top: 2px; }
+.pop.big { font-size: max(22px, calc(var(--u) * 1.15)); }
+.pop.mid { font-size: max(18px, calc(var(--u) * .88)); }
+.pop.sm { font-size: max(15px, calc(var(--u) * .68)); }
+.pop.pink { color: #fff; text-shadow: 0 0 10px var(--pink), 0 0 26px var(--pink); }
+.pop.cyan { color: #fff; text-shadow: 0 0 10px var(--cyan), 0 0 26px var(--cyan); }
+.pop.sun { color: #fff6d6; text-shadow: 0 0 10px var(--sun), 0 0 26px var(--pink); }
+@keyframes pop {
+  0% { transform: translateY(14px) scale(.7); opacity: 0; }
+  14% { transform: translateY(0) scale(1.12); opacity: 1; }
+  26% { transform: scale(1); }
+  78% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-18px); }
+}
+
+/* touch pads */
+.pad { display: none; gap: calc(var(--btn) * .16); }
+.touch .pad { display: grid; }
+.padL { grid-template-columns: repeat(3, var(--btn)); }
+.padR { grid-template-columns: repeat(2, var(--btn)); }
+.m-land.short .padR { grid-template-columns: repeat(4, var(--btn)); }
+.pbtn { width: var(--btn); height: var(--btn); padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,.28); background: rgba(22,9,54,.72); color: #fff; display: grid; place-items: center; touch-action: none; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 0 14px rgba(255,46,151,.25); font: 700 max(12px, calc(var(--btn) * .24)) var(--body); transition: transform .06s, background .06s; }
+.pbtn svg { width: 46%; height: 46%; }
+.pbtn.on { background: rgba(255,46,151,.5); transform: scale(.92); }
+.pbtn.drop { background: linear-gradient(135deg, var(--pink), #8a3dff); border-color: transparent; }
+.pbtn.rot { background: rgba(34,228,255,.18); border-color: rgba(34,228,255,.5); }
+
+/* overlay */
+#overlay { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); background: rgba(8, 3, 24, .62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+#overlay[hidden] { display: none; }
+.card { zoom: var(--cardz, 1); width: min(460px, 100%); max-height: calc(100% / var(--cardz, 1)); overflow: auto; overscroll-behavior: contain; -webkit-user-select: text; user-select: text; display: flex; flex-direction: column; align-items: center; gap: clamp(10px, 2.2vh, 16px); text-align: center; padding: clamp(18px, 3.5vh, 28px) clamp(16px, 4vw, 26px); background: rgba(20, 8, 50, .92); border: 1px solid rgba(255,46,151,.5); border-radius: 22px; box-shadow: 0 0 40px rgba(255,46,151,.35), 0 30px 80px rgba(0,0,0,.5); }
+.eyebrow { margin: 0; font-family: var(--ko-display); font-size: clamp(15px, 2.4vh, 18px); letter-spacing: .1em; color: var(--cyan); text-shadow: 0 0 10px var(--cyan); }
+.title { margin: 0; font-family: var(--display); font-weight: 400; font-size: clamp(36px, 7.5vh, 60px); line-height: 1; letter-spacing: .04em; background: linear-gradient(180deg, #fff 6%, #ffe1f4 36%, var(--pink) 72%, #7a2bff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 14px rgba(255,46,151,.75)); }
+.title.sm { font-size: clamp(28px, 5.5vh, 40px); }
+.title.xs { font-size: clamp(22px, 4vh, 28px); }
+.lead { margin: 0; max-width: 32ch; font-size: 15px; line-height: 1.6; color: var(--muted); text-wrap: balance; }
+.tips { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; width: 100%; text-align: left; font-size: 14px; color: var(--muted); }
+.tips li { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 10px; }
+.tips li > :first-child { justify-self: start; }
+.ghost-chip { display: inline-block; width: 26px; height: 16px; border: 2px dashed var(--cyan); border-radius: 4px; }
+.chipbtn { display: inline-grid; place-items: center; min-width: 34px; height: 26px; padding: 0 8px; border-radius: 13px; border: 1px solid rgba(255,255,255,.3); font-size: 12px; font-weight: 700; color: var(--ink); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.btn { font: 700 16px var(--body); letter-spacing: .08em; color: #fff; background: linear-gradient(135deg, var(--pink), #8a3dff); border: 0; border-radius: 999px; padding: 13px 28px; min-height: 48px; cursor: pointer; box-shadow: 0 0 22px rgba(255,46,151,.65); transition: transform .12s, box-shadow .12s; touch-action: manipulation; }
+.btn:hover { transform: translateY(-2px) scale(1.03); box-shadow: 0 0 34px rgba(255,46,151,.9); }
+.btn kbd { margin-left: 8px; }
+.btn.ghost { background: transparent; border: 1px solid var(--line); box-shadow: none; font-size: 14px; padding: 10px 18px; min-height: 44px; }
+.btn.ghost:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(34,228,255,.4); }
+.result { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 18px; margin: 0; width: 100%; }
+.result dt { font-size: 12px; color: var(--muted); }
+.result dd { margin: 2px 0 0; font-family: var(--display); font-size: clamp(16px, 3vh, 22px); font-variant-numeric: tabular-nums; }
+.newbest { margin: 0; font-family: var(--ko-display); font-size: 26px; color: var(--sun); text-shadow: 0 0 16px var(--sun); animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .4; } }
+.records { width: 100%; }
+.records h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .14em; color: var(--cyan); }
+.records ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.records li { display: grid; grid-template-columns: 22px 1fr auto 48px; gap: 10px; align-items: baseline; padding: 6px 10px; border-radius: 8px; background: rgba(255,255,255,.04); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: left; }
+.records li b { font-family: var(--display); font-weight: 400; font-size: 16px; color: var(--ink); }
+.records li.hl { background: rgba(255,194,61,.16); outline: 1px solid rgba(255,194,61,.6); }
+.records li.hl b { color: var(--sun); }
+.records .empty { font-size: 13px; color: var(--muted); margin: 0; }
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 18px; width: 100%; font-size: 14px; color: var(--muted); text-align: left; }
+.keys div { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.settings { display: grid; gap: 14px; width: 100%; text-align: left; }
+.setting { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; font-size: 14px; }
+.setting output { font-variant-numeric: tabular-nums; color: var(--sun); font-weight: 700; font-size: 13px; }
+.setting input[type="range"] { grid-column: 1 / -1; width: 100%; height: 28px; accent-color: var(--pink); }
+.setting.check input { width: 24px; height: 24px; accent-color: var(--pink); }
+.setting .hint { grid-column: 1 / -1; font-size: 12px; color: var(--muted); }
+.btn:focus-visible, .tool:focus-visible, .pbtn:focus-visible, input:focus-visible { outline: 3px solid var(--cyan); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .newbest, .bar.warn i { animation: none; }
+}
+</style>
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<div class="fx" aria-hidden="true"></div>
+
+<main class="app" id="app">
+  <div id="cBar"></div>
+  <div class="col" id="cLeft"></div>
+  <div class="stage-wrap" id="wrap">
+    <canvas id="board" width="300" height="600" aria-label="테트리스 게임판"></canvas>
+    <div id="count" aria-live="assertive"></div>
+    <div id="popups" aria-live="polite"></div>
+  </div>
+  <div class="col" id="cRight"></div>
+  <div id="cPads"></div>
+</main>
+
+<!-- HUD parts: moved into the containers above by layout() -->
+<div hidden id="parts">
+  <p class="brand" id="pBrand"><span>짬에서 나오는 바이브</span><b>TETRIS</b></p>
+  <section class="panel" id="pHold">
+    <h2>홀드</h2>
+    <canvas id="hold" width="120" height="84" aria-label="보관한 블록"></canvas>
+  </section>
+  <section class="panel stats" id="pStats">
+    <div class="stat"><small>점수</small><output id="sScore">0</output></div>
+    <div class="stat sm best-stat"><small>최고</small><output id="sBest">0</output></div>
+    <div class="stat sm"><small>줄</small><output id="sLines">0</output></div>
+    <div class="stat sm combo" id="comboStat"><small>콤보</small><output id="sCombo">없음</output></div>
+  </section>
+  <section class="panel" id="pNext">
+    <h2>다음</h2>
+    <canvas id="next" width="120" height="210" aria-label="다음 블록"></canvas>
+  </section>
+  <section class="panel" id="pStage">
+    <h2>스테이지</h2>
+    <div class="stage-num" id="stageNum">1</div>
+    <div class="bar" id="stageBarWrap" role="progressbar" aria-label="다음 스테이지까지" aria-valuemin="0" aria-valuemax="60"><i id="stageBar"></i></div>
+    <div class="row"><span>다음까지</span><b id="stageTime">60초</b></div>
+    <div class="row speed-row"><span>낙하 속도</span><b id="speedVal">1.3칸/초</b></div>
+  </section>
+  <div class="tools" id="pTools">
+    <button class="tool" id="btnPause" type="button" aria-label="일시정지" title="일시정지 (P)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+    <button class="tool" id="btnSettings" type="button" aria-label="설정" title="설정"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></button>
+    <button class="tool" id="btnHelp" type="button" aria-label="조작법" title="조작법 (?)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 9a3 3 0 1 1 4.5 2.6c-.9.5-1.5 1.2-1.5 2.4"/><circle cx="12" cy="18" r=".6" fill="currentColor"/></svg></button>
+    <button class="tool" id="soundBtn" type="button" aria-label="소리 켜고 끄기" title="소리 (M)" aria-pressed="false"></button>
+  </div>
+  <div class="pad padL" id="pPadL">
+    <button class="pbtn" type="button" data-k="left" aria-label="왼쪽 이동"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M15 5 7 12l8 7z"/></svg></button>
+    <button class="pbtn" type="button" data-k="down" aria-label="빠르게 내리기"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 9l7 8 7-8z"/></svg></button>
+    <button class="pbtn" type="button" data-k="right" aria-label="오른쪽 이동"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 5l8 7-8 7z"/></svg></button>
+  </div>
+  <div class="pad padR" id="pPadR">
+    <button class="pbtn" type="button" data-k="hold" aria-label="홀드">홀드</button>
+    <button class="pbtn rot" type="button" data-k="ccw" aria-label="반대로 회전"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7H4V3"/><path d="M4.6 7A8 8 0 1 1 4 13"/></svg></button>
+    <button class="pbtn drop" type="button" data-k="drop" aria-label="바로 떨어뜨리기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M6 10l6 6 6-6M5 21h14"/></svg></button>
+    <button class="pbtn rot" type="button" data-k="cw" aria-label="회전"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7h4V3"/><path d="M19.4 7A8 8 0 1 0 20 13"/></svg></button>
+  </div>
+</div>
+
+<div id="overlay" hidden></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- constants ---------- */
+const COLS = 10, ROWS = 20, HIDDEN = 2, TOTAL = ROWS + HIDDEN;
+const CELL = 30, PAD = 10, SPR = CELL + PAD * 2;
+const STAGE_MS = 60000, COUNT_MS = 3000;
+const LOCK_DELAY = 500, MAX_RESETS = 15;
+const TYPES = ['I', 'O', 'T', 'S', 'Z', 'J', 'L'];
+const COLORS = { I: '#22e4ff', O: '#ffe14d', T: '#b266ff', S: '#3dffa0', Z: '#ff3d8b', J: '#5b86ff', L: '#ff9a3d' };
+const SHAPES = {
+  I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1],[0,0,0]],
+  S: [[0,1,1],[1,1,0],[0,0,0]],
+  Z: [[1,1,0],[0,1,1],[0,0,0]],
+  J: [[1,0,0],[1,1,1],[0,0,0]],
+  L: [[0,0,1],[1,1,1],[0,0,0]]
+};
+const KICK_N = [[0,0],[-1,0],[1,0],[0,1],[-1,1],[1,1],[-2,0],[2,0]];
+const KICK_I = [[0,0],[-1,0],[1,0],[-2,0],[2,0],[0,1],[0,-1]];
+const LINE_PTS = [0, 100, 300, 500, 800];
+const mm = q => !!(window.matchMedia && matchMedia(q).matches);
+const reduce = mm('(prefers-reduced-motion: reduce)');
+let isTouch = !!window.__forceTouch || mm('(pointer: coarse)');
+
+const $ = id => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const fmt = n => Math.round(n).toLocaleString('ko-KR');
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+const buzz = ms => { try { if (isTouch && navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
+
+/* ---------- settings ---------- */
+const DEFAULTS = { shake: 1, flash: .6, music: .7, sfx: .9, bg: true, das: 150, arr: 40, vibe: true };
+if (reduce) Object.assign(DEFAULTS, { shake: 0, flash: .2, bg: false });
+const S = Object.assign({}, DEFAULTS, store.get('synth-tetris-settings', {}));
+const saveSettings = () => store.set('synth-tetris-settings', S);
+
+/* ---------- canvases ---------- */
+const DPR = () => Math.min(window.devicePixelRatio || 1, 3);
+function fitTo(c, lw, lh, cssW) {
+  const k = Math.max(.5, cssW * DPR() / lw);
+  const w = Math.round(lw * k), h = Math.round(lh * k);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext('2d'); g.setTransform(k, 0, 0, k, 0, 0); return g;
+}
+const BW = COLS * CELL, BH = ROWS * CELL;
+const boardC = $('board'), holdC = $('hold'), nextC = $('next');
+let bx = boardC.getContext('2d'), hx = holdC.getContext('2d'), nx = nextC.getContext('2d');
+const bgC = $('bg'), bgx = bgC.getContext('2d');
+
+/* ---------- sprites (re-rendered at the board's pixel density) ---------- */
+function mix(hex, to, a) {
+  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const t = to === 'w' ? 255 : 0, f = v => Math.round(v + (t - v) * a);
+  return `rgb(${f(r)},${f(g)},${f(b)})`;
+}
+function rr(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+const sprites = {}; let spriteRes = 0;
+function buildSprites(R) {
+  if (R === spriteRes) return; spriteRes = R;
+  for (const t of TYPES) {
+    const c = document.createElement('canvas'); c.width = c.height = Math.ceil(SPR * R);
+    const g = c.getContext('2d'); g.scale(R, R);
+    const col = COLORS[t], x = PAD + 1, y = PAD + 1, s = CELL - 2;
+    g.shadowColor = col; g.shadowBlur = 11 * R;
+    const gr = g.createLinearGradient(0, y, 0, y + s);
+    gr.addColorStop(0, mix(col, 'w', .5)); gr.addColorStop(.45, col); gr.addColorStop(1, mix(col, 'b', .5));
+    g.fillStyle = gr; rr(g, x, y, s, s, 5); g.fill();
+    g.shadowBlur = 0;
+    g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1.4; rr(g, x + 1.5, y + 1.5, s - 3, s - 3, 4); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,.28)'; rr(g, x + 5, y + 5, s - 10, 5, 2); g.fill();
+    sprites[t] = c;
+  }
+}
+buildSprites(2);
+function drawCell(g, px, py, size, t, alpha) {
+  const k = size / CELL;
+  g.globalAlpha = alpha == null ? 1 : alpha;
+  g.drawImage(sprites[t], px - PAD * k, py - PAD * k, SPR * k, SPR * k);
+  g.globalAlpha = 1;
+}
+const Y = row => (row - HIDDEN) * CELL;
+
+/* ---------- audio ---------- */
+let actx = null, master, musicBus, sfxBus, noiseBuf;
+let muted = store.get('synth-tetris-muted2', null);
+if (muted == null) { try { muted = localStorage.getItem('synth-tetris-muted') === '1'; } catch (e) { muted = false; } }
+const midi = m => 440 * Math.pow(2, (m - 69) / 12);
+
+function initAudio() {
+  if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  actx = new AC();
+  master = actx.createGain(); master.connect(actx.destination);
+  musicBus = actx.createGain(); musicBus.connect(master);
+  sfxBus = actx.createGain(); sfxBus.connect(master);
+  noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  applyVolumes();
+}
+function applyVolumes() {
+  if (!actx) return;
+  master.gain.value = muted ? 0 : 1;
+  musicBus.gain.value = .5 * S.music;
+  sfxBus.gain.value = .85 * S.sfx;
+}
+function tone(f, t, d, type, v, dest, lp, to) {
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t + d);
+  g.gain.setValueAtTime(.0001, t);
+  g.gain.exponentialRampToValueAtTime(v, t + .008);
+  g.gain.exponentialRampToValueAtTime(.0001, t + d);
+  let n = o;
+  if (lp) { const fl = actx.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = lp; o.connect(fl); n = fl; }
+  n.connect(g); g.connect(dest); o.start(t); o.stop(t + d + .05);
+}
+function hiss(t, d, v, dest, type, freq) {
+  const s = actx.createBufferSource(); s.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = actx.createGain();
+  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+  s.connect(f); f.connect(g); g.connect(dest); s.start(t); s.stop(t + d + .02);
+}
+const ok = () => actx && actx.state === 'running';
+let lastMoveSfx = 0;
+const sfx = {
+  move() { if (!ok()) return; const n = performance.now(); if (n - lastMoveSfx < 45) return; lastMoveSfx = n; tone(300, actx.currentTime, .04, 'square', .05, sfxBus, 1800); },
+  rotate() { if (!ok()) return; tone(520, actx.currentTime, .07, 'square', .06, sfxBus, 2600, 760); },
+  hold() { if (!ok()) return; tone(420, actx.currentTime, .12, 'triangle', .12, sfxBus, 0, 840); },
+  lock() { if (!ok()) return; const t = actx.currentTime; tone(150, t, .09, 'sine', .22, sfxBus, 0, 70); hiss(t, .04, .08, sfxBus, 'highpass', 3000); },
+  drop() { if (!ok()) return; const t = actx.currentTime; tone(200, t, .2, 'sine', .4, sfxBus, 0, 38); hiss(t, .12, .18, sfxBus, 'lowpass', 1200); },
+  clear(n) {
+    if (!ok()) return; const t = actx.currentTime, sc = [72, 76, 79, 84, 88, 91];
+    for (let i = 0; i < 2 + n; i++) tone(midi(sc[i]), t + i * .055, .2, 'square', .08, sfxBus, 3600);
+    if (n === 4) { for (const m of [60, 64, 67, 72]) tone(midi(m), t, .7, 'sawtooth', .07, sfxBus, 1800); hiss(t, .5, .12, sfxBus, 'highpass', 5000); }
+  },
+  stage() { if (!ok()) return; const t = actx.currentTime; for (let i = 0; i < 7; i++) tone(midi(60 + i * 3 + (i > 3 ? 2 : 0)), t + i * .06, .22, 'sawtooth', .07, sfxBus, 3000); },
+  tick() { if (!ok()) return; tone(1320, actx.currentTime, .06, 'square', .06, sfxBus, 4000); },
+  count(go) { if (!ok()) return; const t = actx.currentTime; if (go) { tone(midi(84), t, .35, 'sawtooth', .1, sfxBus, 4000); tone(midi(72), t, .35, 'square', .06, sfxBus, 3000); } else tone(midi(72), t, .16, 'square', .09, sfxBus, 3000); },
+  heart() { if (!ok()) return; const t = actx.currentTime; tone(90, t, .12, 'sine', .45, sfxBus, 0, 50); tone(80, t + .16, .12, 'sine', .3, sfxBus, 0, 45); },
+  over() { if (!ok()) return; const t = actx.currentTime; tone(440, t, 1.1, 'sawtooth', .16, sfxBus, 1500, 55); tone(330, t + .1, 1.1, 'square', .08, sfxBus, 900, 40); }
+};
+
+/* music: A minor, i - VI - III - VII, tempo follows the stage */
+const CHORDS = [[57, 60, 64], [53, 57, 60], [55, 60, 64], [55, 59, 62]];
+const ROOTS = [45, 41, 48, 43];
+const ARP = [0, 1, 2, 1, 2, 1, 0, 1];
+let musicTimer = null, nextT = 0, step = 0;
+const bpm = () => Math.min(170, 104 + (stage - 1) * 5);
+function playStep(s, t) {
+  const bar = Math.floor(s / 16) % 4, st = s % 16, ch = CHORDS[bar], root = ROOTS[bar];
+  if (st % 4 === 0) tone(150, t, .16, 'sine', .55, musicBus, 0, 42);
+  if (st === 4 || st === 12) hiss(t, .13, .22, musicBus, 'bandpass', 1900);
+  if (st % 4 === 2) hiss(t, .035, .09, musicBus, 'highpass', 7500);
+  if ([0, 3, 6, 8, 11, 14].includes(st)) tone(midi(root + (st === 6 || st === 14 ? 12 : 0)), t, .2, 'sawtooth', .2, musicBus, 520);
+  tone(midi(ch[ARP[st % 8]] + 12), t, .1, 'sawtooth', .05, musicBus, 2400);
+  if (st === 0) for (const m of ch) tone(midi(m), t, 16 * 60 / bpm() / 4, 'triangle', .03, musicBus, 1200);
+}
+function startMusic() {
+  if (!actx) return; stopMusic();
+  nextT = actx.currentTime + .1; step = 0;
+  musicTimer = setInterval(() => {
+    if (actx.state !== 'running') return;
+    if (nextT < actx.currentTime) nextT = actx.currentTime + .05;
+    while (nextT < actx.currentTime + .15) { playStep(step, nextT); nextT += 60 / bpm() / 4; step++; }
+  }, 25);
+}
+function stopMusic() { if (musicTimer) { clearInterval(musicTimer); musicTimer = null; } }
+
+const soundBtn = $('soundBtn');
+const SVG_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>';
+const SVG_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6"/></svg>';
+function paintSound() { soundBtn.innerHTML = muted ? SVG_OFF : SVG_ON; soundBtn.setAttribute('aria-pressed', String(muted)); soundBtn.title = muted ? '소리 꺼짐 (M)' : '소리 켜짐 (M)'; }
+function toggleMute() { muted = !muted; store.set('synth-tetris-muted2', muted); applyVolumes(); paintSound(); }
+paintSound();
+
+/* ---------- records ---------- */
+let records = store.get('synth-tetris-records', []);
+if (!Array.isArray(records)) records = [];
+let best = 0;
+try { best = parseInt(localStorage.getItem('synth-tetris-best') || '0', 10) || 0; } catch (e) {}
+if (!records.length && best > 0) records = [{ score: best, stage: null, lines: null, date: null }];
+best = Math.max(best, 0, ...records.map(r => r.score || 0));
+let newRank = -1;
+
+/* ---------- game state ---------- */
+let board, piece = null, holdT = null, canHold = true, queue = [], bag = [];
+let state = 'menu'; // menu | countdown | play | clearing | pause | over
+let score = 0, shownScore = 0, lines = 0, combo = -1, b2b = false, playTime = 0, stage = 1;
+let maxCombo = 0, tetrises = 0;
+let dropAcc = 0, lockT = 0, resets = 0, clearRows = [], clearT = 0, clearDur = 0;
+let cdT = 0, cdLast = -1, cdNext = 'new', resumeTo = 'play';
+let buf = { rot: 0, hold: false };
+let particles = [], trails = [], shakeMag = 0, flashA = 0, flashCol = '#fff', bgBoost = 0;
+let danger = false, heartT = 0, warnSec = -1;
+
+const emptyBoard = () => Array.from({ length: TOTAL }, () => Array(COLS).fill(null));
+board = emptyBoard();
+
+function nextType() {
+  if (!bag.length) { bag = TYPES.slice(); for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; } }
+  return bag.pop();
+}
+function takeNext() { const t = queue.shift(); queue.push(nextType()); return t; }
+const interval = () => Math.max(55, 800 * Math.pow(.85, stage - 1));
+
+function collide(m, x, y) {
+  for (let r = 0; r < m.length; r++) for (let c = 0; c < m.length; c++) {
+    if (!m[r][c]) continue;
+    const cx = x + c, cy = y + r;
+    if (cx < 0 || cx >= COLS || cy >= TOTAL) return true;
+    if (cy >= 0 && board[cy][cx]) return true;
+  }
+  return false;
+}
+function spawn(t, fromHold) {
+  const m = SHAPES[t].map(r => r.slice());
+  piece = { t, m, x: Math.floor((COLS - m.length) / 2), y: 0 };
+  dropAcc = 0; lockT = 0; resets = 0;
+  if (!fromHold) canHold = true;
+  if (collide(m, piece.x, piece.y)) { gameOver(); return; }
+  if (!collide(m, piece.x, piece.y + 1)) piece.y++; // slide in from the hidden rows
+}
+function spawnNext() {
+  spawn(takeNext());
+  if (state !== 'play' || !piece) { buf = { rot: 0, hold: false }; return; }
+  if (buf.hold) holdPiece();
+  if (buf.rot && piece) { const d = buf.rot > 0 ? 1 : -1; for (let i = 0; i < Math.abs(buf.rot); i++) rotate(d); }
+  buf = { rot: 0, hold: false };
+}
+const grounded = () => collide(piece.m, piece.x, piece.y + 1);
+function moved() { if (grounded() && resets < MAX_RESETS) { lockT = 0; resets++; } }
+function tryMove(dx) {
+  if (collide(piece.m, piece.x + dx, piece.y)) return false;
+  piece.x += dx; moved(); sfx.move(); return true;
+}
+function softStep() {
+  if (!piece || grounded()) return false;
+  piece.y++; score += 1; dropAcc = 0; return true;
+}
+function rotate(dir) {
+  if (piece.t === 'O') return;
+  const n = piece.m.length, r = Array.from({ length: n }, () => Array(n).fill(0));
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    if (!piece.m[y][x]) continue;
+    if (dir > 0) r[x][n - 1 - y] = 1; else r[n - 1 - x][y] = 1;
+  }
+  for (const k of (piece.t === 'I' ? KICK_I : KICK_N)) {
+    if (!collide(r, piece.x + k[0], piece.y - k[1])) {
+      piece.m = r; piece.x += k[0]; piece.y -= k[1]; moved(); sfx.rotate(); return;
+    }
+  }
+}
+function holdPiece() {
+  if (!canHold || !piece) return;
+  const t = piece.t; sfx.hold();
+  holdT ? spawn(holdT, true) : spawn(takeNext(), true);
+  holdT = t; canHold = false;
+}
+function ghostY() { let y = piece.y; while (!collide(piece.m, piece.x, y + 1)) y++; return y; }
+
+function hardDrop() {
+  const y0 = piece.y, y1 = ghostY(), dist = y1 - y0;
+  if (dist > 0) {
+    for (let c = 0; c < piece.m.length; c++) {
+      let top = -1;
+      for (let r = 0; r < piece.m.length; r++) if (piece.m[r][c]) { top = r; break; }
+      if (top >= 0) trails.push({ x: piece.x + c, y0: y0 + top, y1: y1 + top, col: COLORS[piece.t], life: 260, max: 260 });
+    }
+  }
+  piece.y = y1; score += dist * 2;
+  shake(5); sfx.drop(); if (S.vibe) buzz(14);
+  lockPiece();
+}
+function shake(m) { shakeMag = Math.max(shakeMag, m * S.shake); }
+function flash(a, col) { if (a * S.flash > flashA) { flashA = a * S.flash; flashCol = col; } }
+
+/* actions shared by keyboard, buttons and gestures */
+const act = {
+  rotate(d) {
+    if (state === 'clearing') { buf.rot = clamp(buf.rot + d, -2, 2); return; }
+    if (state === 'play' && piece) rotate(d);
+  },
+  hold() {
+    if (state === 'clearing') { buf.hold = true; return; }
+    if (state === 'play' && piece) holdPiece();
+  },
+  drop() { if (state === 'play' && piece) hardDrop(); }
+};
+
+function burst(px, py, col, n, speed) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = rand(.25, 1) * speed;
+    particles.push({ x: px, y: py, vx: Math.cos(a) * s, vy: Math.sin(a) * s - speed * .25, life: rand(450, 950), max: 950, col, size: rand(2, 5) });
+  }
+}
+
+function lockPiece() {
+  const col = COLORS[piece.t]; let allHidden = true;
+  for (let r = 0; r < piece.m.length; r++) for (let c = 0; c < piece.m.length; c++) {
+    if (!piece.m[r][c]) continue;
+    const y = piece.y + r, x = piece.x + c;
+    if (y < 0) continue;
+    board[y][x] = piece.t;
+    if (y >= HIDDEN) allHidden = false;
+    burst(x * CELL + CELL / 2, Y(y) + CELL, col, 1, 120);
+  }
+  sfx.lock(); piece = null;
+  if (allHidden) { gameOver(); return; }
+  const full = [];
+  for (let y = 0; y < TOTAL; y++) if (board[y].every(Boolean)) full.push(y);
+  if (full.length) startClear(full); else { combo = -1; spawnNext(); }
+}
+
+function popup(text, size, tone2, sub) {
+  const d = document.createElement('div');
+  d.className = 'pop ' + size + ' ' + tone2;
+  d.textContent = text;
+  if (sub) { const s = document.createElement('small'); s.textContent = sub; d.appendChild(s); }
+  const box = $('popups');
+  box.appendChild(d);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => d.remove(), 1500);
+}
+
+function startClear(rows) {
+  const n = rows.length;
+  combo++; maxCombo = Math.max(maxCombo, combo + 1);
+  let pts = LINE_PTS[n] * stage, tag = '';
+  if (n === 4) { tetrises++; if (b2b) { pts = Math.round(pts * 1.5); tag = ' · 연속 테트리스'; } b2b = true; } else b2b = false;
+  if (combo > 0) pts += 50 * combo * stage;
+  score += pts;
+  clearRows = rows; clearT = 0; clearDur = n === 4 ? 560 : 380; state = 'clearing';
+  const names = ['', '싱글', '더블', '트리플', '테트리스!'];
+  if (n === 4) popup(names[n], 'big', 'cyan', '+' + fmt(pts) + tag);
+  else popup(names[n], n === 3 ? 'mid' : 'sm', n === 3 ? 'pink' : 'sun', '+' + fmt(pts));
+  if (combo >= 1) popup('콤보 ×' + (combo + 1), 'sm', 'pink');
+  for (const y of rows) for (let x = 0; x < COLS; x++) burst(x * CELL + CELL / 2, Y(y) + CELL / 2, COLORS[board[y][x]], [0, 2, 3, 4, 7][n], 340 + n * 80);
+  shake([0, 2, 4, 7, 13][n]);
+  flash([0, .25, .4, .6, 1][n], n === 4 ? '#bff6ff' : '#ffffff');
+  bgBoost = Math.min(1.5, bgBoost + n * .3);
+  sfx.clear(n); if (S.vibe) buzz(n === 4 ? [30, 40, 60] : 25);
+}
+function finishClear() {
+  for (const r of clearRows.slice().sort((a, b) => a - b)) { board.splice(r, 1); board.unshift(Array(COLS).fill(null)); }
+  lines += clearRows.length; clearRows = [];
+  state = 'play'; spawnNext();
+}
+
+const wrap = $('wrap');
+function restartAnim(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+function checkStage() {
+  const s = 1 + Math.floor(playTime / STAGE_MS);
+  if (s !== stage) {
+    stage = s;
+    popup('스테이지 ' + stage, 'big', 'sun', '속도 업 · ' + (1000 / interval()).toFixed(1) + '칸/초');
+    flash(.6, '#22e4ff'); shake(7); bgBoost = 1.5;
+    if (!danger) restartAnim(wrap, 'stageup');
+    for (let i = 0; i < 70; i++) { const a = i / 70 * Math.PI * 2; particles.push({ x: BW / 2, y: BH / 2, vx: Math.cos(a) * 520, vy: Math.sin(a) * 520, life: 900, max: 900, col: i % 2 ? '#ff2e97' : '#22e4ff', size: 3 }); }
+    sfx.stage();
+  }
+  const sec = Math.ceil((STAGE_MS - playTime % STAGE_MS) / 1000);
+  if (sec <= 5) { if (sec !== warnSec) { warnSec = sec; sfx.tick(); } } else warnSec = -1;
+}
+function checkDanger(dt) {
+  let d = false;
+  for (let y = 0; y < HIDDEN + 4 && !d; y++) if (board[y].some(Boolean)) d = true;
+  if (d !== danger) { danger = d; wrap.classList.toggle('danger', d); if (d) { wrap.classList.remove('stageup'); heartT = 0; } }
+  if (danger) { heartT -= dt; if (heartT <= 0) { sfx.heart(); heartT = 900; } }
+}
+
+/* ---------- overlay views ---------- */
+const overlay = $('overlay');
+let view = null, backView = null;
+const recordsHtml = hl => {
+  if (!records.length) return '<div class="records"><h3>최고 기록</h3><p class="empty">아직 기록이 없습니다. 첫 기록을 세워 보세요.</p></div>';
+  const rows = records.map((r, i) => {
+    const d = r.date ? new Date(r.date) : null;
+    return `<li class="${i === hl ? 'hl' : ''}"><span>${i + 1}</span><b>${fmt(r.score)}</b><span>${r.stage ? '스테이지 ' + r.stage : ''}</span><span>${d ? (d.getMonth() + 1) + '.' + d.getDate() : ''}</span></li>`;
+  }).join('');
+  return `<div class="records"><h3>최고 기록 TOP 5</h3><ol>${rows}</ol></div>`;
+};
+const keysHtml = `<div class="keys only-keys">
+  <div><span>이동</span><kbd>← →</kbd></div><div><span>빠르게 내리기</span><kbd>↓</kbd></div>
+  <div><span>회전</span><span><kbd>↑</kbd> <kbd>X</kbd></span></div><div><span>반대로 회전</span><kbd>Z</kbd></div>
+  <div><span>바로 떨어뜨리기</span><kbd>Space</kbd></div><div><span>홀드</span><span><kbd>Shift</kbd> <kbd>C</kbd></span></div>
+  <div><span>일시정지</span><span><kbd>P</kbd> <kbd>Esc</kbd></span></div><div><span>다시 시작</span><kbd>R</kbd></div>
+  <div><span>소리 켜고 끄기</span><kbd>M</kbd></div><div><span>조작법</span><kbd>?</kbd></div></div>
+  <div class="keys only-touch">
+  <div><span>이동</span><span class="chipbtn">◀ ▶</span></div><div><span>빠르게 내리기</span><span class="chipbtn">▼</span></div>
+  <div><span>회전 / 반대로</span><span class="chipbtn">↻ ↺</span></div><div><span>바로 떨어뜨리기</span><span class="chipbtn">⤓</span></div>
+  <div><span>홀드</span><span class="chipbtn">홀드</span></div><div><span>게임판 톡</span><span>회전</span></div>
+  <div><span>게임판 좌우로 끌기</span><span>이동</span></div><div><span>아래로 휙 밀기</span><span>바로 떨어뜨리기</span></div></div>`;
+const mmss = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const pct = v => Math.round(v * 100);
+const VIEWS = {
+  menu: () => `<p class="eyebrow">짬에서 나오는 바이브</p><h2 class="title">TETRIS</h2>
+    <p class="lead">60초마다 스테이지가 올라가고 블록이 더 빨리 떨어집니다.</p>
+    <ul class="tips only-keys">
+      <li><kbd>Shift</kbd><span>지금 블록을 보관했다가 필요할 때 꺼내 씁니다</span></li>
+      <li><kbd>Space</kbd><span>블록을 바닥까지 한 번에 떨어뜨립니다</span></li>
+      <li><span class="ghost-chip" aria-hidden="true"></span><span>점선 블록은 지금 떨어질 자리입니다</span></li>
+    </ul>
+    <ul class="tips only-touch">
+      <li><span class="chipbtn">홀드</span><span>지금 블록을 보관했다가 필요할 때 꺼내 씁니다</span></li>
+      <li><span class="chipbtn">⤓</span><span>바닥까지 한 번에 떨어뜨립니다. 게임판을 아래로 휙 밀어도 됩니다</span></li>
+      <li><span class="ghost-chip" aria-hidden="true"></span><span>게임판을 톡 치면 회전, 좌우로 끌면 이동합니다</span></li>
+    </ul>
+    <button class="btn" type="button" data-act="start">게임 시작<kbd class="kh">Enter</kbd></button>
+    ${recordsHtml(-1)}
+    <div class="actions"><button class="btn ghost" type="button" data-act="settings">설정</button><button class="btn ghost" type="button" data-act="help">전체 조작법</button></div>`,
+  pause: () => `<h2 class="title sm">일시정지</h2>
+    <p class="lead">계속하면 3초 카운트다운 뒤에 다시 시작합니다.</p>
+    <button class="btn" type="button" data-act="resume">계속하기<kbd class="kh">P</kbd></button>
+    <div class="actions"><button class="btn ghost" type="button" data-act="start">처음부터 다시</button><button class="btn ghost" type="button" data-act="settings">설정</button><button class="btn ghost" type="button" data-act="help">조작법</button><button class="btn ghost" type="button" data-act="menu">메인 화면</button></div>`,
+  over: () => `<h2 class="title sm">GAME OVER</h2>
+    ${newRank === 0 ? '<p class="newbest">최고 기록 경신!</p>' : newRank > 0 ? `<p class="newbest">TOP 5 진입 · ${newRank + 1}위</p>` : ''}
+    <dl class="result">
+      <div><dt>점수</dt><dd>${fmt(score)}</dd></div><div><dt>스테이지</dt><dd>${stage}</dd></div><div><dt>지운 줄</dt><dd>${lines}</dd></div>
+      <div><dt>최대 콤보</dt><dd>${maxCombo > 1 ? '×' + maxCombo : '-'}</dd></div><div><dt>테트리스</dt><dd>${tetrises}회</dd></div><div><dt>플레이 시간</dt><dd>${mmss(playTime)}</dd></div>
+    </dl>
+    <button class="btn" type="button" data-act="start">다시 하기<kbd class="kh">Enter</kbd></button>
+    ${recordsHtml(newRank)}
+    <div class="actions"><button class="btn ghost" type="button" data-act="menu">메인 화면</button></div>`,
+  help: () => `<h2 class="title xs">조작법</h2>${keysHtml}
+    <p class="lead">줄을 지우는 연출 중에 누른 회전과 홀드는 다음 블록에 바로 적용됩니다.</p>
+    <button class="btn" type="button" data-act="back">돌아가기<kbd class="kh">Esc</kbd></button>`,
+  settings: () => `<h2 class="title xs">설정</h2>
+    <div class="settings">
+      <label class="setting"><span>화면 흔들림</span><output>${pct(S.shake)}%</output><input type="range" id="set-shake" min="0" max="100" step="10" value="${pct(S.shake)}"></label>
+      <label class="setting"><span>번쩍임 효과</span><output>${pct(S.flash)}%</output><input type="range" id="set-flash" min="0" max="100" step="10" value="${pct(S.flash)}"><span class="hint">빛에 민감하다면 0%로 꺼 두세요.</span></label>
+      <label class="setting"><span>배경음악</span><output>${pct(S.music)}%</output><input type="range" id="set-music" min="0" max="100" step="5" value="${pct(S.music)}"></label>
+      <label class="setting"><span>효과음</span><output>${pct(S.sfx)}%</output><input type="range" id="set-sfx" min="0" max="100" step="5" value="${pct(S.sfx)}"></label>
+      <label class="setting check"><span>배경 애니메이션</span><input type="checkbox" id="set-bg" ${S.bg ? 'checked' : ''}></label>
+      <label class="setting check only-touch"><span>진동</span><input type="checkbox" id="set-vibe" ${S.vibe ? 'checked' : ''}></label>
+      <label class="setting"><span>꾹 누를 때 연속 이동 시작</span><output>${S.das}ms</output><input type="range" id="set-das" min="60" max="300" step="10" value="${S.das}"><span class="hint">짧을수록 빨리 미끄러지기 시작합니다.</span></label>
+      <label class="setting"><span>연속 이동 간격</span><output>${S.arr === 0 ? '즉시' : S.arr + 'ms'}</output><input type="range" id="set-arr" min="0" max="100" step="5" value="${S.arr}"><span class="hint">0이면 벽까지 한 번에 이동합니다.</span></label>
+    </div>
+    <div class="actions"><button class="btn ghost" type="button" data-act="reset-settings">기본값으로</button><button class="btn" type="button" data-act="back">돌아가기<kbd class="kh">Esc</kbd></button></div>`
+};
+function render(v) {
+  view = v;
+  if (!v) { overlay.hidden = true; overlay.innerHTML = ''; return; }
+  overlay.innerHTML = `<div class="card" role="dialog" aria-modal="true">${VIEWS[v]()}</div>`;
+  overlay.hidden = false;
+}
+function openPanel(v) {
+  if (view === 'settings' || view === 'help') { render(v); return; }
+  if (isRunning()) pause();
+  backView = view; render(v);
+}
+function back() { render(backView || (state === 'pause' ? 'pause' : state === 'over' ? 'over' : 'menu')); backView = null; }
+function primary() {
+  if (view === 'menu' || view === 'over') start();
+  else if (view === 'pause') resume();
+  else if (view === 'settings' || view === 'help') back();
+}
+overlay.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act;
+  if (a === 'start') start();
+  else if (a === 'resume') resume();
+  else if (a === 'menu') goMenu();
+  else if (a === 'settings' || a === 'help') openPanel(a);
+  else if (a === 'back') back();
+  else if (a === 'reset-settings') { Object.assign(S, DEFAULTS); saveSettings(); applyVolumes(); render('settings'); }
+});
+const SETTERS = {
+  'set-shake': v => { S.shake = v / 100; return v + '%'; },
+  'set-flash': v => { S.flash = v / 100; return v + '%'; },
+  'set-music': v => { S.music = v / 100; applyVolumes(); return v + '%'; },
+  'set-sfx': v => { S.sfx = v / 100; applyVolumes(); return v + '%'; },
+  'set-das': v => { S.das = v; return v + 'ms'; },
+  'set-arr': v => { S.arr = v; return v === 0 ? '즉시' : v + 'ms'; }
+};
+overlay.addEventListener('input', e => {
+  const el = e.target;
+  if (el.id === 'set-bg') { S.bg = el.checked; bgDirty = true; saveSettings(); return; }
+  if (el.id === 'set-vibe') { S.vibe = el.checked; saveSettings(); return; }
+  const f = SETTERS[el.id]; if (!f) return;
+  const out = el.parentElement.querySelector('output');
+  const txt = f(Number(el.value)); if (out) out.textContent = txt;
+  saveSettings();
+});
+$('btnSettings').addEventListener('click', e => { e.currentTarget.blur(); openPanel('settings'); });
+$('btnHelp').addEventListener('click', e => { e.currentTarget.blur(); openPanel('help'); });
+$('btnPause').addEventListener('click', e => { e.currentTarget.blur(); if (isRunning()) pause(); else if (state === 'pause') resume(); });
+soundBtn.addEventListener('click', () => { initAudio(); toggleMute(); soundBtn.blur(); });
+
+/* ---------- flow ---------- */
+const isRunning = () => state === 'play' || state === 'clearing' || state === 'countdown';
+function showCount(t) { const el = $('count'); el.textContent = t; restartAnim(el, 'go'); }
+function beginCountdown(next) {
+  state = 'countdown'; cdNext = next; cdT = COUNT_MS; cdLast = -1;
+  render(null);
+  if (actx && actx.state === 'suspended') actx.resume();
+}
+function start() {
+  initAudio(); stopMusic();
+  board = emptyBoard(); score = 0; shownScore = 0; lines = 0; combo = -1; b2b = false; playTime = 0; stage = 1;
+  maxCombo = 0; tetrises = 0; newRank = -1; warnSec = -1;
+  holdT = null; canHold = true; bag = []; queue = []; clearRows = []; piece = null;
+  buf = { rot: 0, hold: false };
+  particles = []; trails = []; flashA = 0; shakeMag = 0;
+  for (let i = 0; i < 5; i++) queue.push(nextType());
+  $('popups').innerHTML = '';
+  danger = false; wrap.classList.remove('danger');
+  backView = null; releaseAll();
+  beginCountdown('new');
+}
+function pause() {
+  if (!isRunning()) return;
+  resumeTo = state === 'countdown' ? cdNext : state;
+  state = 'pause'; releaseAll();
+  $('count').classList.remove('go');
+  if (actx) actx.suspend();
+  render('pause');
+}
+function resume() { if (state === 'pause') beginCountdown(resumeTo); }
+function goMenu() {
+  stopMusic(); state = 'menu'; piece = null; board = emptyBoard(); holdT = null; queue = [];
+  danger = false; wrap.classList.remove('danger'); $('popups').innerHTML = '';
+  if (actx && actx.state === 'suspended') actx.resume();
+  backView = null; render('menu');
+}
+function gameOver() {
+  state = 'over'; stopMusic(); sfx.over(); releaseAll();
+  const rec = { score, stage, lines, date: Date.now() };
+  records.push(rec); records.sort((a, b) => b.score - a.score); records = records.slice(0, 5);
+  newRank = records.indexOf(rec);
+  store.set('synth-tetris-records', records);
+  if (score > best) { best = score; try { localStorage.setItem('synth-tetris-best', String(best)); } catch (e) {} }
+  shake(12); flash(.6, '#ff2e97'); if (S.vibe) buzz([60, 60, 120]);
+  danger = false; wrap.classList.remove('danger');
+  setTimeout(() => { if (state === 'over' && !view) render('over'); }, 700);
+}
+
+/* ---------- keyboard ---------- */
+const held = new Set(), hKeys = [];
+let dir = 0, dasT = 0, arrT = 0;
+function pushDir(d) { const i = hKeys.indexOf(d); if (i >= 0) hKeys.splice(i, 1); hKeys.push(d); dir = d; dasT = 0; arrT = 0; }
+function dropDir(d) { const i = hKeys.indexOf(d); if (i >= 0) hKeys.splice(i, 1); const nd = hKeys.length ? hKeys[hKeys.length - 1] : 0; if (nd !== dir) { dir = nd; dasT = 0; arrT = 0; } }
+function releaseAll() { held.clear(); hKeys.length = 0; dir = 0; document.querySelectorAll('.pbtn.on').forEach(b => b.classList.remove('on')); }
+
+addEventListener('keydown', e => {
+  const k = e.code, open = !overlay.hidden;
+  const inCard = open && e.target && e.target.closest && e.target.closest('#overlay');
+  if (inCard && (k === 'Enter' || k === 'NumpadEnter' || k === 'Space')) return;
+  if (!open && ['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Space'].includes(k)) e.preventDefault();
+  if (e.repeat) return;
+  if (k === 'KeyM') { initAudio(); toggleMute(); return; }
+  if (k === 'Enter' || k === 'NumpadEnter') { primary(); return; }
+  if (k === 'Escape') {
+    if (view === 'settings' || view === 'help') back();
+    else if (state === 'pause' && view === 'pause') resume();
+    else if (isRunning()) pause();
+    return;
+  }
+  if (k === 'KeyP') { if (state === 'pause' && view === 'pause') resume(); else if (isRunning()) pause(); return; }
+  if (k === 'KeyR') { if (view !== 'settings' && view !== 'help') start(); return; }
+  if (e.key === '?' || k === 'KeyH') { openPanel('help'); return; }
+  if (open) return;
+  held.add(k);
+  if (k === 'ArrowLeft' || k === 'ArrowRight') {
+    const d = k === 'ArrowLeft' ? -1 : 1;
+    pushDir(d);
+    if (state === 'play' && piece) tryMove(d);
+    return;
+  }
+  if (e.key === 'Shift' || k === 'KeyC') act.hold();
+  else if (k === 'ArrowUp' || k === 'KeyX') act.rotate(1);
+  else if (k === 'KeyZ') act.rotate(-1);
+  else if (k === 'Space') act.drop();
+});
+addEventListener('keyup', e => {
+  held.delete(e.code);
+  if (e.code === 'ArrowLeft') dropDir(-1);
+  if (e.code === 'ArrowRight') dropDir(1);
+});
+addEventListener('blur', () => { releaseAll(); pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { releaseAll(); pause(); } });
+
+/* ---------- touch buttons ---------- */
+function enableTouch() { if (isTouch) return; isTouch = true; layout(); if (view) render(view); }
+addEventListener('touchstart', enableTouch, { passive: true, once: true });
+document.querySelectorAll('.pbtn').forEach(b => {
+  const k = b.dataset.k;
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault(); initAudio();
+    try { b.setPointerCapture(e.pointerId); } catch (_) {}
+    b.classList.add('on'); if (S.vibe) buzz(6);
+    if (k === 'left' || k === 'right') { const d = k === 'left' ? -1 : 1; pushDir(d); if (state === 'play' && piece) tryMove(d); }
+    else if (k === 'down') held.add('ArrowDown');
+    else if (k === 'cw') act.rotate(1);
+    else if (k === 'ccw') act.rotate(-1);
+    else if (k === 'drop') act.drop();
+    else if (k === 'hold') act.hold();
+  });
+  const up = () => {
+    if (!b.classList.contains('on')) return;
+    b.classList.remove('on');
+    if (k === 'left') dropDir(-1); else if (k === 'right') dropDir(1); else if (k === 'down') held.delete('ArrowDown');
+  };
+  b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+
+/* gestures on the board: tap = rotate, drag sideways = move, drag down = soft drop, flick down = hard drop */
+let gs = null;
+wrap.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' || state !== 'play' || !piece) return;
+  e.preventDefault(); try { wrap.setPointerCapture(e.pointerId); } catch (_) {}
+  gs = { id: e.pointerId, x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY, t0: performance.now(), moved: false, hist: [[performance.now(), e.clientY]] };
+});
+wrap.addEventListener('pointermove', e => {
+  if (!gs || e.pointerId !== gs.id || state !== 'play' || !piece) return;
+  const cell = boardC.clientWidth / COLS;
+  let dx = e.clientX - gs.lx, dy = e.clientY - gs.ly;
+  while (Math.abs(dx) >= cell * .9) { const d = Math.sign(dx); tryMove(d); gs.lx += d * cell * .9; dx -= d * cell * .9; gs.moved = true; }
+  while (dy >= cell * .9) { softStep(); gs.ly += cell * .9; dy -= cell * .9; gs.moved = true; }
+  gs.hist.push([performance.now(), e.clientY]); if (gs.hist.length > 8) gs.hist.shift();
+});
+const endGesture = e => {
+  if (!gs || e.pointerId !== gs.id) return;
+  const now = performance.now(), cell = boardC.clientWidth / COLS;
+  const totalX = e.clientX - gs.x0, totalY = e.clientY - gs.y0;
+  const old = gs.hist.find(h => now - h[0] < 120) || gs.hist[0];
+  const vy = (e.clientY - old[1]) / Math.max(16, now - old[0]);
+  if (e.type === 'pointerup' && state === 'play' && piece) {
+    if (vy > 1.1 && totalY > cell * 1.5 && Math.abs(totalX) < totalY) act.drop();
+    else if (!gs.moved && Math.abs(totalX) < cell * .5 && Math.abs(totalY) < cell * .5 && now - gs.t0 < 300) act.rotate(1);
+  }
+  gs = null;
+};
+wrap.addEventListener('pointerup', endGesture); wrap.addEventListener('pointercancel', endGesture);
+
+/* ---------- update ---------- */
+let bgScroll = 0;
+function update(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i]; p.life -= dt;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    p.vy += 900 * dt / 1000; p.x += p.vx * dt / 1000; p.y += p.vy * dt / 1000;
+  }
+  for (let i = trails.length - 1; i >= 0; i--) { trails[i].life -= dt; if (trails[i].life <= 0) trails.splice(i, 1); }
+  shakeMag *= Math.pow(.001, dt / 1000); if (shakeMag < .1) shakeMag = 0;
+  flashA = Math.max(0, flashA - dt / 320);
+  bgBoost = Math.max(0, bgBoost - dt / 1200);
+
+  if (state === 'countdown') {
+    cdT -= dt;
+    const n = Math.ceil(cdT / 1000);
+    if (n > 0 && n !== cdLast) { cdLast = n; showCount(String(n)); sfx.count(false); }
+    if (cdT <= 0) {
+      showCount('GO!'); sfx.count(true);
+      if (cdNext === 'new') { state = 'play'; spawnNext(); startMusic(); }
+      else state = cdNext;
+    }
+    return;
+  }
+  if (state === 'clearing') {
+    playTime += dt; checkStage(); checkDanger(dt);
+    if (dir) dasT += dt;
+    clearT += dt; if (clearT >= clearDur) finishClear();
+    return;
+  }
+  if (state !== 'play' || !piece) return;
+  playTime += dt; checkStage(); checkDanger(dt);
+
+  if (dir) {
+    dasT += dt;
+    if (dasT >= S.das) {
+      if (S.arr === 0) { while (tryMove(dir)); }
+      else { arrT += dt; while (arrT >= S.arr) { arrT -= S.arr; if (!tryMove(dir)) { arrT = 0; break; } } }
+    }
+  }
+  if (!piece) return;
+  const soft = held.has('ArrowDown');
+  const iv = soft ? Math.min(interval(), 34) : interval();
+  dropAcc += dt;
+  while (dropAcc >= iv) {
+    dropAcc -= iv;
+    if (!grounded()) { piece.y++; if (soft) score += 1; } else { dropAcc = 0; break; }
+  }
+  if (grounded()) { lockT += dt; if (lockT >= LOCK_DELAY) lockPiece(); } else lockT = 0;
+}
+
+/* ---------- render: side previews ---------- */
+function drawMini(g, t, cx, cy, size, alpha) {
+  const m = SHAPES[t]; let x0 = 9, x1 = -1, y0 = 9, y1 = -1;
+  for (let r = 0; r < m.length; r++) for (let c = 0; c < m.length; c++) if (m[r][c]) { x0 = Math.min(x0, c); x1 = Math.max(x1, c); y0 = Math.min(y0, r); y1 = Math.max(y1, r); }
+  const w = (x1 - x0 + 1) * size, h = (y1 - y0 + 1) * size;
+  for (let r = y0; r <= y1; r++) for (let c = x0; c <= x1; c++) if (m[r][c]) drawCell(g, cx - w / 2 + (c - x0) * size, cy - h / 2 + (r - y0) * size, size, t, alpha);
+}
+function label(g, text, x, y, color, size) {
+  g.font = `700 ${size}px 'Noto Sans KR', sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = color; g.fillText(text, x, y);
+}
+function renderSide() {
+  hx.clearRect(0, 0, 120, 84);
+  if (holdT) {
+    drawMini(hx, holdT, 60, 40, 22, canHold ? 1 : .3);
+    if (!canHold && state !== 'menu') { hx.fillStyle = 'rgba(12,5,34,.65)'; rr(hx, 22, 60, 76, 22, 11); hx.fill(); label(hx, '사용함', 60, 71, '#cfc3ef', 14); }
+  } else {
+    hx.strokeStyle = 'rgba(255,255,255,.2)'; hx.setLineDash([4, 4]); rr(hx, 8, 8, 104, 68, 10); hx.stroke(); hx.setLineDash([]);
+    const tiny = holdC.clientWidth < 90;
+    label(hx, tiny ? '비어 있음' : isTouch ? '홀드 버튼' : 'Shift로 보관', 60, 42, '#cfc3ef', tiny ? 22 : isTouch ? 16 : 14);
+  }
+  nx.clearRect(0, 0, 120, 210);
+  queue.slice(0, 3).forEach((t, i) => drawMini(nx, t, 60, 36 + i * 70, i === 0 ? 24 : 19, i === 0 ? 1 : .8));
+}
+
+/* ---------- render: board ---------- */
+function renderBoard(now) {
+  const g = bx;
+  g.clearRect(0, 0, BW, BH);
+  g.strokeStyle = 'rgba(255,46,151,.11)'; g.lineWidth = 1; g.beginPath();
+  for (let x = 1; x < COLS; x++) { g.moveTo(x * CELL + .5, 0); g.lineTo(x * CELL + .5, BH); }
+  for (let y = 1; y < ROWS; y++) { g.moveTo(0, y * CELL + .5); g.lineTo(BW, y * CELL + .5); }
+  g.stroke();
+  if (danger) {
+    const dg = g.createLinearGradient(0, 0, 0, CELL * 4);
+    dg.addColorStop(0, `rgba(255,59,59,${.18 + .1 * Math.sin(now / 140)})`); dg.addColorStop(1, 'rgba(255,59,59,0)');
+    g.fillStyle = dg; g.fillRect(0, 0, BW, CELL * 4);
+  }
+  const live = piece && (state === 'play' || state === 'pause' || state === 'countdown');
+  if (live) {
+    let c0 = 99, c1 = -1, rTop = 99;
+    for (let r = 0; r < piece.m.length; r++) for (let c = 0; c < piece.m.length; c++) if (piece.m[r][c]) { c0 = Math.min(c0, c); c1 = Math.max(c1, c); rTop = Math.min(rTop, r); }
+    const top = Math.max(0, Y(piece.y + rTop));
+    const gd = g.createLinearGradient(0, top, 0, BH);
+    gd.addColorStop(0, 'rgba(255,255,255,.07)'); gd.addColorStop(1, 'rgba(255,255,255,.02)');
+    g.fillStyle = gd; g.fillRect((piece.x + c0) * CELL, top, (c1 - c0 + 1) * CELL, BH - top);
+  }
+  const clearing = state === 'clearing';
+  for (let y = HIDDEN - 1; y < TOTAL; y++) for (let x = 0; x < COLS; x++) {
+    const t = board[y][x]; if (!t) continue;
+    if (clearing && clearRows.includes(y)) continue;
+    drawCell(g, x * CELL, Y(y), CELL, t, state === 'over' ? .45 : 1);
+  }
+  if (clearing) {
+    const p = Math.min(1, clearT / clearDur);
+    for (const y of clearRows) {
+      for (let x = 0; x < COLS; x++) { const t = board[y][x]; if (t) drawCell(g, x * CELL, Y(y), CELL, t, Math.max(0, 1 - p * 1.6)); }
+      g.globalCompositeOperation = 'lighter';
+      const a = (1 - p) * (Math.floor(clearT / 55) % 2 ? .95 : .55) * (.4 + .6 * S.flash);
+      g.fillStyle = `rgba(255,255,255,${a})`; g.fillRect(0, Y(y), BW, CELL);
+      const sw = g.createLinearGradient(0, 0, BW, 0), cx = p * (BW + 160) - 80, cl = v => Math.max(0, Math.min(1, v));
+      sw.addColorStop(cl((cx - 80) / BW), 'rgba(34,228,255,0)');
+      sw.addColorStop(cl(cx / BW), 'rgba(255,255,255,.95)');
+      sw.addColorStop(cl((cx + 80) / BW), 'rgba(255,46,151,0)');
+      g.fillStyle = sw; g.fillRect(0, Y(y), BW, CELL);
+      g.globalCompositeOperation = 'source-over';
+    }
+  }
+  if (live) {
+    const gy = ghostY(), col = COLORS[piece.t];
+    if (gy !== piece.y) {
+      g.lineWidth = 2; g.strokeStyle = col; g.fillStyle = col; g.setLineDash([5, 4]);
+      for (let r = 0; r < piece.m.length; r++) for (let c = 0; c < piece.m.length; c++) if (piece.m[r][c]) {
+        const px = (piece.x + c) * CELL, py = Y(gy + r);
+        g.globalAlpha = .07; g.fillRect(px + 2, py + 2, CELL - 4, CELL - 4);
+        g.globalAlpha = .75; g.strokeRect(px + 3, py + 3, CELL - 6, CELL - 6);
+      }
+      g.setLineDash([]); g.globalAlpha = 1;
+    }
+    const lockK = grounded() ? lockT / LOCK_DELAY : 0;
+    for (let r = 0; r < piece.m.length; r++) for (let c = 0; c < piece.m.length; c++) if (piece.m[r][c]) {
+      const px = (piece.x + c) * CELL, py = Y(piece.y + r);
+      drawCell(g, px, py, CELL, piece.t, 1);
+      if (lockK > 0) {
+        g.strokeStyle = `rgba(255,255,255,${lockK * (.45 + .45 * Math.abs(Math.sin(now / (90 - 50 * lockK))))})`;
+        g.lineWidth = 2.5; rr(g, px + 1.5, py + 1.5, CELL - 3, CELL - 3, 5); g.stroke();
+      }
+    }
+  }
+  g.globalCompositeOperation = 'lighter';
+  for (const t of trails) {
+    const a = t.life / t.max, top = Y(t.y0), h = (t.y1 - t.y0) * CELL;
+    const gr = g.createLinearGradient(0, top, 0, top + h);
+    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, t.col);
+    g.globalAlpha = a * .65; g.fillStyle = gr; g.fillRect(t.x * CELL + 3, top, CELL - 6, h);
+  }
+  for (const p of particles) {
+    g.globalAlpha = Math.max(0, p.life / p.max); g.fillStyle = p.col;
+    g.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  }
+  g.globalAlpha = 1;
+  if (flashA > 0) { g.fillStyle = flashCol; g.globalAlpha = Math.min(1, flashA) * .45; g.fillRect(0, 0, BW, BH); g.globalAlpha = 1; }
+  g.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- render: synthwave backdrop ---------- */
+const stars = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random() * .55, r: rand(.6, 1.8), tw: rand(0, 6.28) }));
+let bgDirty = true;
+function sizeBg() {
+  const d = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.round(innerWidth * d), h = Math.round(innerHeight * d);
+  if (bgC.width !== w || bgC.height !== h) { bgC.width = w; bgC.height = h; }
+  bgDirty = true;
+}
+function renderBg(now) {
+  const g = bgx, w = bgC.width, h = bgC.height, hy = h * .6, cx = w / 2;
+  const sky = g.createLinearGradient(0, 0, 0, hy);
+  sky.addColorStop(0, '#0a0524'); sky.addColorStop(.55, '#2a0b5e'); sky.addColorStop(.85, '#6e1a8c'); sky.addColorStop(1, '#ff2e97');
+  g.fillStyle = sky; g.fillRect(0, 0, w, hy + 1);
+  for (const s of stars) {
+    g.globalAlpha = .35 + .5 * Math.abs(Math.sin(now / 900 + s.tw));
+    g.fillStyle = '#fff'; g.fillRect(s.x * w, s.y * hy, s.r, s.r);
+  }
+  g.globalAlpha = 1;
+  const r = Math.min(w, h) * .25 * (1 + .04 * bgBoost), cy = hy - r * .22;
+  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.clip();
+  const sg = g.createLinearGradient(0, cy - r, 0, cy + r);
+  sg.addColorStop(0, '#ffe14d'); sg.addColorStop(.5, '#ff9a3d'); sg.addColorStop(1, '#ff2e97');
+  g.fillStyle = sg; g.fillRect(cx - r, cy - r, r * 2, r * 2);
+  g.fillStyle = sky;
+  for (let i = 0; i < 7; i++) g.fillRect(cx - r, cy + r * (.02 + i * .14), r * 2, r * (.015 + i * .013));
+  g.restore();
+  const fl = g.createLinearGradient(0, hy, 0, h);
+  fl.addColorStop(0, '#34095f'); fl.addColorStop(.25, '#14052e'); fl.addColorStop(1, '#07021a');
+  g.fillStyle = fl; g.fillRect(0, hy, w, h - hy);
+  g.lineWidth = Math.max(1, w / 1100);
+  const N = 16, fh = h - hy;
+  for (let i = 0; i < N; i++) {
+    const p = ((i + bgScroll) % N) / N, y = hy + fh * Math.pow(p, 2.1);
+    g.strokeStyle = `rgba(255,46,151,${.12 + .7 * p})`; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke();
+  }
+  g.strokeStyle = 'rgba(255,46,151,.5)'; g.beginPath();
+  const spread = Math.max(w, h * 1.6);
+  for (let k = -22; k <= 22; k++) { g.moveTo(cx + k * spread * .004, hy); g.lineTo(cx + k * spread * .11, h); }
+  g.stroke();
+  g.save(); g.shadowColor = '#22e4ff'; g.shadowBlur = 22; g.strokeStyle = '#7ff3ff'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, hy); g.lineTo(w, hy); g.stroke(); g.restore();
+}
+
+/* ---------- HUD ---------- */
+const hud = {};
+function setText(id, v) { if (hud[id] !== v) { hud[id] = v; $(id).textContent = v; } }
+const comboStat = $('comboStat'), barWrap = $('stageBarWrap');
+function renderHud(dt) {
+  shownScore = score < shownScore ? score : shownScore + (score - shownScore) * Math.min(1, dt / 110);
+  if (score - shownScore < 1) shownScore = score;
+  setText('sScore', fmt(Math.floor(shownScore)));
+  setText('sBest', fmt(Math.max(best, score)));
+  setText('sLines', String(lines));
+  const on = combo >= 1;
+  if (hud.combo !== combo) {
+    hud.combo = combo; comboStat.classList.toggle('on', on);
+    setText('sCombo', on ? '×' + (combo + 1) : '없음');
+    if (on) restartAnim(comboStat, 'bump');
+  }
+  setText('stageNum', String(stage));
+  const into = playTime % STAGE_MS, sec = Math.ceil((STAGE_MS - into) / 1000), warn = sec <= 5 && state !== 'menu';
+  $('stageBar').style.width = (into / STAGE_MS * 100).toFixed(1) + '%';
+  barWrap.setAttribute('aria-valuenow', String(Math.floor(into / 1000)));
+  setText('stageTime', sec + '초');
+  if (hud.warn !== warn) { hud.warn = warn; barWrap.classList.toggle('warn', warn); $('stageTime').classList.toggle('warn', warn); }
+  setText('speedVal', (1000 / interval()).toFixed(1) + '칸/초');
+}
+
+/* ---------- responsive layout ---------- */
+const root = document.documentElement, app = $('app');
+const C = { bar: $('cBar'), left: $('cLeft'), right: $('cRight'), pads: $('cPads') };
+const P = { brand: $('pBrand'), hold: $('pHold'), stats: $('pStats'), next: $('pNext'), stage: $('pStage'), tools: $('pTools'), padL: $('pPadL'), padR: $('pPadR') };
+const PLACE = {
+  desk: { left: ['brand', 'hold', 'stats'], right: ['next', 'stage', 'tools'], bar: [], pads: [] },
+  land: { left: ['brand', 'hold', 'stats', 'tools', 'padL'], right: ['next', 'stage', 'padR'], bar: [], pads: [] },
+  port: { left: ['hold', 'stage'], right: ['next'], bar: ['stats', 'tools'], pads: ['padL', 'padR'] }
+};
+let mode = '';
+function place(m) {
+  if (m === mode) return; mode = m;
+  for (const [cname, list] of Object.entries(PLACE[m])) for (const p of list) C[cname].appendChild(P[p]);
+  root.classList.remove('m-desk', 'm-land', 'm-port'); root.classList.add('m-' + m);
+}
+function setVars(o) { for (const k in o) root.style.setProperty(k, o[k]); }
+function layout() {
+  root.classList.toggle('touch', isTouch);
+  const cs = getComputedStyle(app);
+  const vw = app.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const vh = app.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  const W = innerWidth, H = innerHeight;
+  const m = isTouch ? (W > H * 1.05 ? 'land' : 'port') : (W >= H * 1.1 && W >= 760 ? 'desk' : 'port');
+  place(m);
+  root.classList.toggle('short', H < 520);
+  root.classList.toggle('narrow', W < 380);
+  let u, side, gap, btn;
+  if (m === 'desk') {
+    u = Math.min(vh / 20, (vw - 2 * 16) / 22.6);
+    u = clamp(u, 12, 76); gap = clamp(u * .55, 10, 30); side = u * 6.3;
+  } else if (m === 'land') {
+    btn = clamp(Math.min(H * .13, W * .075), 44, 74);
+    const minSide = btn * 3 + btn * .32 + 8;
+    gap = clamp(H * .025, 8, 22);
+    u = Math.min(vh / 20, (vw - 2 * gap - 2 * minSide) / 10);
+    u = clamp(u, 10, 60);
+    side = Math.min((vw - 10 * u - 2 * gap) / 2, 440);
+  } else {
+    gap = 8;
+    btn = isTouch ? clamp(Math.min(W * .15, H * .085), 44, 78) : 0;
+    const padsH = isTouch ? btn * 2 + btn * .16 : 0;
+    setVars({ '--fs': clamp(H / 60, 12, 16) + 'px', '--btn': btn + 'px' });
+    const barH = C.bar.getBoundingClientRect().height || 48;
+    const gaps = gap * (isTouch ? 2 : 1);
+    const u0 = (vh - barH - padsH - gaps) / 20;
+    side = clamp((vw - 10 * u0 - 2 * gap) / 2, 56, 160);
+    u = clamp(Math.min(u0, (vw - 2 * side - 2 * gap) / 10), 8, 70);
+    side = clamp((vw - 10 * u - 2 * gap) / 2, 56, 170);
+    if (isTouch) { // spend leftover height on bigger thumb buttons
+      const left = vh - barH - padsH - gaps - 20 * u;
+      if (left > 0) btn = clamp(btn + left / 2.4, 44, 84);
+      btn = Math.max(40, Math.min(btn, (vw - 12) / 5.7)); // 5 buttons + gaps must fit the width
+    }
+  }
+  const fs = m === 'port' ? clamp(H / 60, 12, 16) : clamp(u * .42, 12, 23);
+  setVars({ '--cardz': m === 'desk' ? clamp(u / 40, 1, 1.9).toFixed(2) : '1' });
+  setVars({ '--u': u.toFixed(2) + 'px', '--side': side.toFixed(1) + 'px', '--gap': gap.toFixed(1) + 'px', '--fs': fs.toFixed(2) + 'px', '--btn': (btn || 56) + 'px' });
+  buildSprites(clamp(Math.ceil(u * DPR() / CELL * 2) / 2, 1, 4));
+  bx = fitTo(boardC, BW, BH, u * 10);
+  hx = fitTo(holdC, 120, 84, holdC.clientWidth || side);
+  nx = fitTo(nextC, 120, 210, nextC.clientWidth || side);
+  sizeBg();
+}
+let lq = 0;
+const relayout = () => { cancelAnimationFrame(lq); lq = requestAnimationFrame(() => { layout(); requestAnimationFrame(layout); }); };
+addEventListener('resize', relayout);
+addEventListener('orientationchange', relayout);
+if (window.visualViewport) visualViewport.addEventListener('resize', relayout);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(relayout);
+
+/* ---------- loop ---------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(50, now - last); last = now;
+  update(dt);
+  if (S.bg) bgScroll = (bgScroll + dt / 1000 * (.4 + .09 * (stage - 1) + bgBoost * .9)) % 16;
+  if (S.bg || bgDirty) { renderBg(S.bg ? now : 0); bgDirty = false; }
+  renderBoard(now); renderSide(); renderHud(dt);
+  wrap.style.transform = shakeMag > 0 ? `translate(${rand(-1, 1) * shakeMag}px,${rand(-1, 1) * shakeMag}px)` : '';
+  requestAnimationFrame(frame);
+}
+layout(); layout();
+render('menu');
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
